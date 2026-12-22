@@ -1,0 +1,108 @@
+---
+title: "Juntar cnes - fns"
+author: "Peter M. E. Claessens"
+date: "2026-07-06"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+Primeiro lê os dois arquivos-base.
+
+```{r Importar}
+cnes_file = "Mod_Ind_Equipamento.xlsx" # arquivo com números de equipmentos em uso
+fns_file  = "gen_equip_select.xlsx"    # arquivo com preços sugeridos por equipamento
+
+if(!('readxl' %in% installed.packages())) install.packages('readxl') # instalar se não tiver
+library(readxl)
+
+cnes_data <- read_excel(cnes_file)
+fns_data  <- read_excel(fns_file)
+
+```
+
+Importante: code_descr deve conter todos os códigos que foram considerados em item_nrs em levantamento.Rmd.
+
+```{r Incrementar}
+library(tidyverse)
+
+code_descr <- "10278 Bomba/Balao Intra-Aortico
+407 Bomba de Infusao
+553 Berço Aquecido
+632 Bilirrubinometro
+10225 Debitometro
+11233 DESFIBRILADOR CONVENCIONAL
+321 Equipamento de Fototerapia
+537 Incubadora
+10252 Marcapasso Temporario
+451 Monitor de ECG
+000 Monitor de Pressao Invasivo
+000 Monitor de Pressao Nao-Invasivo
+779 Reanimador Pulmonar/AMBU
+11425 Respirador/Ventilador
+673 MONITOR MULTIPARAMETRO"
+
+# esta linha separa estas linhas por espaço 
+split_lines <- strsplit(readLines(textConnection(code_descr))," ")
+
+# esta linha recompõe o texto depois do codigo 
+item_descriptions <- unlist(lapply(lapply(split_lines,'[',-1), paste, collapse=' '))
+
+# esta linha separa o código
+item_codes <-  unlist(lapply(lapply(split_lines,'[', 1), paste, collapse=' '))
+
+# primeiro acrescente os item_codes ao cnes_data
+item_tbl <- tibble(coItem = item_codes, Equipamento = item_descriptions)
+
+# este 'join' vai pegar o campo 'Equipamento' como chave e acrescentar a coluna coItem
+cnes_data_w_items <- full_join(cnes_data, item_tbl)
+```
+Seguinte chunk é só para visualização.
+
+```{r Inspeção dados cnes2 - incrementados}
+cnes_data_w_items
+```
+Agora só precisamos de mais um 'join' para acrescentar os números do fns.
+
+```{r Join dados cnes e fns, visualize resultado}
+full_data <- full_join(cnes_data_w_items, fns_data)
+
+# acrescente os índices de manutenção de 5, 7 e 9%
+full_data <- full_data %>% mutate(manut_5 = precoSugerido*.05, 
+                                  manut_7 = precoSugerido*.07,
+                                  manut_9 = precoSugerido*.09,
+                                  manut_5_em_uso = Em_Uso*manut_5,
+                                  manut_7_em_uso = Em_Uso*manut_7,
+                                  manut_9_em_uso = Em_Uso*manut_9)
+library(writexl)
+write_xlsx(full_data, 'dados_completos.xlsx')
+full_data
+```
+Agora tentaremos fazer os recortes - por ex. por região.
+
+```{r Agrupamento e resumo}
+total_sum <- full_data %>%
+  group_by(UF_Região) %>%
+  summarise(tot_manut_5 = sum(manut_5_em_uso, na.rm = TRUE),
+            tot_manut_7 = sum(manut_7_em_uso, na.rm = TRUE),
+            tot_manut_9 = sum(manut_9_em_uso, na.rm = TRUE)
+  )
+total_sum
+library(writexl)
+write_xlsx(total_sum, 'total_sum.xlsx')
+
+```
+```{r Agrupamento e resumo por estado}
+total_sum_por_estado <- full_data %>%
+  group_by(UF_Nome) %>%
+  summarise(tot_manut_5 = sum(manut_5_em_uso, na.rm = TRUE),
+            tot_manut_7 = sum(manut_7_em_uso, na.rm = TRUE),
+            tot_manut_9 = sum(manut_9_em_uso, na.rm = TRUE)
+  )
+library(writexl)
+write_xlsx(total_sum_por_estado, 'total_sum_por_estado.xlsx')
+total_sum_por_estado
+
+```

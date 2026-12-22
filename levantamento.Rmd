@@ -1,0 +1,98 @@
+---
+title: "processamento dados equipamentos médicos"
+output: html_document
+date: "2026-06-23"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Origem dos dados
+
+Consulta Fundação Nacional de Saúde, consulta "Equipamentos e materiais permanentes":
+
+<https://consultafns.saude.gov.br/#/equipamento>.
+
+Exemplo de 'link' para dados (em json) para determinado ano e equipamento.
+
+<https://consultafns.saude.gov.br/recursos/equipamento/2024/407/0/0>
+
+## Testes
+
+Para uma extração única (simples) de dados, por via e exemplo e teste:
+
+```{r Registro único}
+library(jsonlite)
+library(tidyverse)
+
+test_link = "https://consultafns.saude.gov.br/recursos/equipamento/2024/407/0/0"
+
+json_data <- jsonlite::stream_in(url(test_link), simplifyVector=TRUE)
+equip_tbl <- as_tibble(json_data$resultado)
+equip_tbl %>% glimpse
+```
+
+Para evt. referência futura: o sistema do fns usa AngularJS. 
+
+## Loop final
+
+Agora levante por ano. Ignore o `warning` para `readLines`, acho que é porque não há um retorno de linha no final do input.
+
+```{r Registros múltiplos}
+library(jsonlite)
+library(tidyverse)
+
+# parâmetros dos requests
+#item_nrs = c(407, 11233)       # códigos 'ítem' do equipamento no sistema consultafns
+
+# CUIDADO: LISTA A REVISAR E AINDA INCOMPLETA AQUI
+item_nrs <- c(10278, 407, 553, 632, 10225, 11233, 321, 537, 10252, 451, 779, 11425, 673)
+#anos     = c(2023, 2024, 2025) # anos solicitados para levantamento
+anos = c(2026) # somente mais recente por ora
+base_link = "https://consultafns.saude.gov.br/recursos/equipamento/"
+
+# inicializando uma lista para conter o retorno dos acessos
+gen_equip_lst <- list()
+
+# loop duplo para iterar sobre equipamentos e anos
+for (item_nr in item_nrs) { # loop sobre items
+  for(ano in anos) {        # loop sobre anos
+    # crie o link json
+    json_link = paste0(base_link, ano,'/',item_nr,'/0/0')
+    cat("Processando ", json_link, '\n')
+    # acesse, carregue os dados (mude verbose=FALSE para TRUE se der algum problema)
+    json_data <- jsonlite::stream_in(url(json_link), simplifyVector=TRUE, verbose=FALSE)
+    # converter para tibble
+    equip_tbl <- as_tibble(json_data$resultado)
+    # acrescente colunas para conter ano e uma chave de identificação
+    equip_tbl <- equip_tbl %>% add_column(ano = ano, .before=1)
+    # crie uma chave única baseada em código de equipamento e ano
+    chave_ <- paste0('_',item_nr,'_', ano)
+    equip_tbl <- equip_tbl %>% add_column(chave = chave_, .before=1)
+    # salve o tibble resultante para um item de lista
+    gen_equip_lst[[chave_]] <- equip_tbl
+    # espere dois segundos para ser legal com o servidor
+    Sys.sleep(2) 
+  }
+}
+
+# junte os 'sub-tibbles' na lista para um 'tibble geral'
+gen_equip_tbl <- bind_rows(gen_equip_lst)
+# dê uma olhada
+gen_equip_tbl %>% glimpse
+```
+
+Salvando os dados para um arquivo 'parquet' (com apoio a list-columns, caso de algumas das informações na solicitação) e um conjunto mais restrito para um xlsx.
+
+```{r Exportando}
+library(arrow)
+library(writexl)
+
+write_parquet(gen_equip_tbl, "gen_equip.parquet")
+
+gen_equip_tbl %>% 
+  select(chave, ano, coItem, descricao, sinonimos, definicao, 
+         codigoSomaSUS, classificacao, precoSugerido) %>% 
+  write_xlsx("gen_equip_select.xlsx")
+```

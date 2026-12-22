@@ -1,0 +1,15 @@
+10278 Bomba/Balao Intra-Aortico
+407 Bomba de Infusao
+553 Berço Aquecido
+632 Bilirrubinometro
+89 Debitometro
+11233 DESFIBRILADOR CONVENCIONAL
+321 Equipamento de Fototerapia
+537 Incubadora
+10252 Marcapasso Temporario
+451 Monitor de ECG
+000 Monitor de Pressao Invasivo
+000 Monitor de Pressao Nao-Invasivo
+779 Reanimador Pulmonar/AMBU
+11425 Respirador/Ventilador
+673 MONITOR MULTIPARAMETRO

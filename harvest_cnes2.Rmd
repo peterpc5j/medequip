@@ -1,0 +1,175 @@
+---
+title: "harvest_cnes2"
+output: html_document
+date: "2026-06-29"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Preliminares
+
+Formato representativo para uma solicitação para o Estado de São Paulo (35 no código cnes) e competência janeiro de 2026.
+
+<https://cnes2.datasus.gov.br/Mod_Ind_Equipamento.asp?VEstado=35&VMun=&VComp=202601>
+
+Neste markdown, a base está sendo lida e as informações nela extraídas para uma tabela à parte. Primeiro checar se as bibliotecas necessárias estão instaladas.
+
+```{r dependencies}
+# instale rvest se não tiver, e carregue
+if(!('rvest' %in% installed.packages())) install.packages("rvest")
+library('rvest')
+```
+
+## Alguns testes
+
+Uma consulta ao cnes demora um pouco (e não sempre dá certo).
+
+```{r pressure, echo=FALSE}
+url_to_test = "https://cnes2.datasus.gov.br/Mod_Ind_Equipamento.asp?VEstado=35&VMun=&VComp=202601"
+html_content <- read_html(url_to_test)
+all_tables <- html_content %>% html_table(header=TRUE)
+length(all_tables)
+```
+A tabela precisa ser limpa.
+
+```{r}
+main_table <- tail(all_tables, 1)[[1]] # última tabela tem os dados
+main_table
+
+```
+Eu acho que limpar as linhas vai exigir operações por linha (em loop) para tirar as seções.
+```{r}
+library(dplyr)
+library(stringr)
+section_header_str <- ""
+
+# reconstruct table, filtering
+table_lst <- list()
+# agora inspecionar linha por linha para ver se o 'código' é numérico ou não
+for (i in 1:nrow(main_table)) {
+  table_row <- main_table[i,]
+  código_str <- table_row$Código
+  if (is.na(suppressWarnings(as.numeric(código_str)))) {
+    section_header_str <- código_str # quando não for, tratar como 'header', e jogar fora depois de recuperar o rótulo
+    next # não incluir essas linhas na lista
+  }
+  table_row$section <- section_header_str # nova variável
+  table_row$section_code <- paste0(section_header_str, ' - ' , código_str)
+  table_lst[[table_row$section_code]] <- table_row
+} 
+main_tbl <- bind_rows(table_lst)
+main_tbl <- main_tbl %>% rename_with(~ str_replace_all(., " ", "_")) %>% rename(Existentes_SUS = ExistentesSUS)
+main_tbl <- main_tbl %>% mutate(across(c(Código, Existentes, Em_Uso, Em_Uso_SUS), as.integer))
+main_tbl <- main_tbl %>% relocate(section, section_code)
+print(main_tbl)
+
+```
+Agora deve dar para exportar para um excel limpo.
+
+```{r}
+if(!('writexl' %in% installed.packages())) install.packages('writexl') # instalar se não tiver
+library(writexl)
+
+# Uso o query como base para o nome do xlsx
+query_str <- "Mod_Ind_Equipamento.asp?VEstado=35&VMun=&VComp=202601"
+
+# NÃO RECOMENDO SOBREESCREVER NESTE PONTO
+#main_tbl %>% write_xlsx(path = "Mod_Ind_Equipamento_VEstado_35_VComp_202601.xlsx")
+
+```
+
+## Loop final
+
+Podemos rodar em loop a partir de parâmetros de consulta para os diferentes estados.
+
+```{r Produção de xlsx em loop}
+base_name     = "Mod_Ind_Equipamento"
+url_base_str  = "https://cnes2.datasus.gov.br/"
+tabela_UF_csv = "tabela_UF.csv"
+competência   = "202601"                        # janeiro de 2026 - pode ser trocado
+
+library(dplyr)
+library(stringr)
+library(rvest)
+library(writexl)
+
+process_table <- function(main_table) {
+  section_header_str <- ""
+  # reconstruct table, filtering
+  table_lst <- list()
+  # agora inspecionar linha por linha para ver se o 'código' é numérico ou não
+  for (i in 1:nrow(main_table)) {
+    table_row <- main_table[i,]
+    código_str <- table_row$Código
+    if (is.na(suppressWarnings(as.numeric(código_str)))) {
+      # quando não for, tratar como 'header', e jogar fora depois de recuperar o rótulo
+      section_header_str <- código_str 
+      next # não incluir essas linhas na lista
+    }
+    table_row$section <- section_header_str # nova variável
+    table_row$section_code <- paste0(section_header_str, ' - ' , código_str)
+    table_lst[[table_row$section_code]] <- table_row
+  } 
+  main_tbl <- bind_rows(table_lst)
+  main_tbl <- main_tbl %>% rename_with(
+    ~ str_replace_all(., " ", "_")) %>% rename(Existentes_SUS = ExistentesSUS)
+  main_tbl <- main_tbl %>% mutate(across(
+    c(Código, Existentes, Em_Uso, Em_Uso_SUS), as.integer))
+  main_tbl <- main_tbl %>% relocate(section, section_code)
+  return(main_tbl)
+}
+
+UF_df <- read.csv(tabela_UF_csv)
+
+#for(line_nr in 1:nrow(UF_df)) {
+for(line_nr in 1:nrow(UF_df)) {
+  UF_code <- UF_df[line_nr,'Código']
+  query_str <- paste0(base_name, ".asp?VEstado=", UF_code, 
+                                 "&VMun=&VComp=", competência)
+  xlsx_name <- paste0(base_name, '_VEstado_', UF_code, '_VComp_', competência, '.xlsx')
+  # somente executar se o xlsx correspondente ainda não existir
+  if (!(file.exists(xlsx_name))) {
+    cat("Produzindo", xlsx_name, "\n")
+    html_content <- read_html(paste0(url_base_str, query_str))
+    all_tables <- html_content %>% html_table(header=TRUE)
+    main_table <- tail(all_tables, 1)[[1]] # última tabela tem os dados
+    main_tbl <- process_table(main_table)
+    UF_Região <- UF_df[line_nr,'Região']
+    UF_Nome <- UF_df[line_nr,'Nome']
+    UF_Sigla <- UF_df[line_nr,'Sigla']
+    main_tbl <- main_tbl %>% mutate(UF_Código = UF_code, UF_Região = UF_Região, UF_Nome = UF_Nome, UF_Sigla = UF_Sigla)
+    main_tbl %>% write_xlsx(path = xlsx_name)
+    Sys.sleep(3) # para ser gentil com o servidor do CNES
+  }
+}
+
+```
+
+Agora juntar esses xlsx todos para um único com somente Manutenção da Vida, e preparar para cruzar depois. Para poder sobreescrever o xlsx final, é preciso fechar se já tiver aberto.
+
+```{r Juntar e filtrar}
+base_name     = "Mod_Ind_Equipamento"
+url_base_str  = "https://cnes2.datasus.gov.br/"
+tabela_UF_csv = "tabela_UF.csv"
+competência   = "202601"      
+base_name     = "Mod_Ind_Equipamento"
+
+UF_df <- read.csv(tabela_UF_csv)
+
+merged_tbl <- tibble()
+library(readxl)
+#for(line_nr in 1:nrow(UF_df)) {
+for(line_nr in 1:nrow(UF_df)) {
+  UF_code <- UF_df[line_nr,'Código']
+  xlsx_name <- paste0(base_name, '_VEstado_', UF_code, '_VComp_', competência, '.xlsx')
+  UF_dados <- read_excel(xlsx_name)
+  merged_tbl <- merged_tbl %>% bind_rows(UF_dados)
+}
+# merged_tbl$coItem <- paste0(substr(merged_tbl$section, 1, 1), 
+#                            sprintf("%02d", merged_tbl$Código)) # acredito que assim converte para o mesmo código como usado no fns - ISSO ESTAVA ERRADO!
+filtered_tbl <- merged_tbl %>% filter(section == "5 -MANUTENCAO DA VIDA")
+filtered_tbl %>% write_xlsx(paste0(base_name,'.xlsx'))
+
+```
